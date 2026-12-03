@@ -1,0 +1,13 @@
+# secrets: keys live in .env (template: .env.example)
+.env
+data/*_key.txt
+.massive_key
+
+# captures, logs, scraped pages, backtest inputs -- local only
+data/
+
+# build output: published from the es-track repo (see publish_static.py)
+static/
+
+__pycache__/
+*.pyc

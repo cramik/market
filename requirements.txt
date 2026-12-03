@@ -1,0 +1,7 @@
+# futures_tracker.py / dashboard.py
+urllib3
+websocket-client
+websockets
+orjson            # optional, faster JSON; stdlib json is the fallback
+# backtest_deep.py only
+yfinance
