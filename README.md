@@ -42,7 +42,7 @@ contains a key.
 
 `dev` on every row is measured from the reference: the first live venue in `REF_RANK`
 (`futures_tracker.py`), which is B2-SPXUSD, EC-SPX500, CAP-US500, POLY-PERP, KALSHI, then
-BITGET. If none of them is live, the freshest venue that agrees with the consensus is used.
+BITGET (from personal cash session testing, potentially less accurate in aftermarket). If none of them is live, the freshest venue that agrees with the consensus is used.
 
 ## Publishing the static site
 
