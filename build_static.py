@@ -82,6 +82,7 @@ def config(args):
         "MET_WIN": d.MET_WIN, "MET_EVERY": d.MET_EVERY,
         "PUSH_HZ": args.hz, "INTERVAL": args.interval,
         "YTD_BASE": args.ytd_base,
+        "CLOSE_URL": ft.CLOSE_URL, "CLOSE_EVERY": ft.CLOSE_EVERY,
         "ENABLE": {"spy": not args.no_spy, "iopen": not args.no_iopen,
                    "pperp": not args.no_pperp, "txyz": not args.no_txyz,
                    "brokers": not args.no_brokers},

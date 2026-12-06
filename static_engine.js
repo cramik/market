@@ -413,6 +413,40 @@ const ENGINE = (() => {
     })));
   }
 
+  // fallback basis (futures_tracker.iopen_carry_basis), ES contract minus implied
+  // cash open: the pair's
+  // own difference on weekdays; in weekend mode its "futures" is a cash proxy,
+  // so the carry to the ES expiry is rebuilt from its rate/dividend inputs
+  function iopenBasis(fut, io, inputs, meta) {
+    if (io == null) return null;
+    const tte = num(inputs.time_to_expiry_days);
+    if (fut != null && tte) return r2(fut - io);
+    const r = num(inputs.risk_free_rate), q = num(inputs.dividend_yield) || 0;
+    const days = (Date.parse(meta.expiry) - Date.now()) / 864e5;
+    if (r == null || !(days > 0)) return null;
+    return r2(io * (Math.exp((r - q) * days / 365) - 1));
+  }
+
+  // SPX close + the ES settle from the same bell, from CNBC (CORS-open), for
+  // the implied-open view: futures_tracker.close_anchor_from, line for line
+  const CLOSE = {spx: null, es: null, t: null};
+  function closeAnchor() {
+    const f = v => (v == null || v === '') ? null : num(String(v).replace(/,/g, ''));
+    loop(C.CLOSE_EVERY ?? 600, async p => {
+      try {
+        const r = await http(C.CLOSE_URL);
+        p.check(r);
+        const q = {};
+        for (const x of r.json().FormattedQuoteResult.FormattedQuote) q[x.symbol] = x;
+        const es = q['@SP.1'] || {}, spx = q['.SPX'] || {};
+        const settle = f(es.settlePrice), sdate = es.settleDate;
+        if (settle == null || !sdate) return;
+        const close = spx.last_time === sdate ? f(spx.last) : f(spx.previous_day_closing);
+        if (close != null) Object.assign(CLOSE, {spx: close, es: settle, t: sdate});
+      } catch (e) { /* keep the last anchor; the view falls back to carry */ }
+    }, 1800);
+  }
+
   function impliedOpen() {
     loop(C.REST_EVERY[C.IOPEN_URL] ?? 3, async p => {
       try {
@@ -426,7 +460,8 @@ const ENGINE = (() => {
         if (vix) note += ` VIX ${vix}`;
         const mt = Date.parse(meta.futures_market_time);
         publish(TAPE, fut, null, r.lat, note,
-                {implied_open: io, implied_change: ch, spot: num(inputs.spot_price),
+                {implied_open: io, implied_change: ch, carry_basis: iopenBasis(fut, io, inputs, meta),
+                 spot: num(inputs.spot_price),
                  sigma_1d: num(j.sigma_1d), futures_ticker: meta.futures_ticker,
                  reported: j.timestamp, mkt_ts: Number.isFinite(mt) ? mt / 1000 : null}, r.t);
       } catch (e) { fail(TAPE, e); }
@@ -883,6 +918,7 @@ const ENGINE = (() => {
     return v;
   }
 
+  const IOB = {basis: null, prev: null, src: null};
   function payload() {
     const [levels, refName, refPx, cons] = levelView();
     const t = now();
@@ -909,8 +945,21 @@ const ENGINE = (() => {
         st.chg_xts,
       ]);
     }
+    // fair-value basis and SPX prev close from impliedopen's own pair (see
+    // dashboard.py _iopen_basis); the page's implied-open view uses them
+    const io = src(TAPE), iox = io.extra || {};
+    // basis measured at the last bell (CNBC settle, closeAnchor below), else
+    // impliedopen's carry estimate until CNBC has answered
+    const ca = CLOSE;
+    if (ca.es != null && ca.spx != null) {
+      IOB.basis = r2(ca.es - ca.spx); IOB.prev = ca.spx; IOB.src = 'close';
+    } else {
+      if (iox.carry_basis != null) { IOB.basis = iox.carry_basis; IOB.src = 'carry'; }
+      if (iox.implied_open && iox.implied_change != null)
+        IOB.prev = r2(iox.implied_open - iox.implied_change);
+    }
     return {t, ref: refName, es: refPx, cons: cons.px, n: cons.n, ytdbase: C.YTD_BASE ?? null,
-            fields: C.FIELDS, rows};
+            iobasis: IOB.basis, spxprev: IOB.prev, iosrc: IOB.src, fields: C.FIELDS, rows};
   }
 
   // ------------------------------------------------------------ push rate
@@ -970,6 +1019,7 @@ const ENGINE = (() => {
       C.POOLS.forEach(poolFeed);
     }
     if (on('iopen')) impliedOpen();
+    closeAnchor();
     if (on('pperp')) polyPerp();
     if (on('txyz')) tradeXyz();
     if (on('brokers')) { capital(); eightcap(); b2prime(); tradeNation(); }

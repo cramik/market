@@ -924,6 +924,85 @@ class KalshiFeed(threading.Thread):
                 return
 
 
+CLOSE = {"spx": None, "es": None, "t": None, "fetched": 0.0}
+CLOSE_EVERY = 600.0          # re-check for a newer settle this often
+# CNBC's quote service: CORS-open (Access-Control-Allow-Origin: *), so the static
+# build polls the very same URL from the browser. @SP.1 is the front ES contract.
+CLOSE_URL = ("https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol"
+             "?symbols=@SP.1%7C.SPX&requestMethod=itv&noform=1&partnerId=2&fund=1"
+             "&exthrs=1&output=json&events=1")
+
+
+def close_anchor_from(j):
+    """(SPX close, ES settle, settle date) from a CNBC quote reply, or None.
+
+    The CME daily settle for ES is the 15:59:30-16:00:00 ET VWAP, i.e. ES at the
+    cash bell, so settle minus the SPX close of the same day is the basis
+    measured at the close. The SPX close is the one from the settle's own day:
+    .SPX `last` once its date matches the settle date, otherwise (a new cash
+    session is running, or the new settle is not out yet) `previous_day_closing`.
+    """
+    q = {x.get("symbol"): x for x in j["FormattedQuoteResult"]["FormattedQuote"]}
+    es, spx = q.get("@SP.1") or {}, q.get(".SPX") or {}
+    f = lambda v: num(str(v).replace(",", "")) if v not in (None, "") else None
+    settle, sdate = f(es.get("settlePrice")), es.get("settleDate")
+    if settle is None or not sdate:
+        return None
+    close = f(spx.get("last")) if spx.get("last_time") == sdate \
+        else f(spx.get("previous_day_closing"))
+    return None if close is None else (close, settle, sdate)
+
+
+def refresh_close_anchor(force=False):
+    """SPX close and the ES settle at that same bell (see close_anchor_from).
+
+    implied open = SPX close + (ES now - ES settle), i.e. ES now less the basis
+    *measured* at the close, so no rate or dividend assumption is needed. The
+    only drift is carry decay since the close (well under a point a day).
+    """
+    if not force and now() - CLOSE["fetched"] < CLOSE_EVERY:
+        return CLOSE
+    CLOSE["fetched"] = now()
+    try:
+        got = close_anchor_from(REQ.get(CLOSE_URL, timeout=12).json())
+        if got:
+            spx, es, sdate = got
+            if (CLOSE["t"], CLOSE["es"], CLOSE["spx"]) != (sdate, es, spx):
+                log(f"close anchor: SPX {spx:,.2f}  ES settle {es:,.2f}  "
+                    f"basis {es - spx:+.2f}  ({sdate})")
+            CLOSE.update(spx=spx, es=es, t=sdate)
+    except Exception as e:
+        log(f"close anchor unavailable ({repr(e)[:70]})")
+    return CLOSE
+
+
+def iopen_carry_basis(fut, io, inputs, meta):
+    """Fallback basis when there is no close anchor: impliedopen's fair-value
+    carry, ES contract minus implied cash open, in points. impliedopen assumes a
+    0% dividend yield, so this runs a few points wider than the real basis.
+
+    On weekdays impliedopen's futures_price is the ES contract, so the basis is
+    just the difference of its own pair. In weekend mode its "futures" price is a
+    Hyperliquid cash proxy and time_to_expiry_days is 0, so the pair differs by
+    nothing; the carry to the ES expiry is rebuilt from its own rate, dividend
+    yield and expiry so the basis still matches the Dec contract our rows quote.
+    """
+    if io is None:
+        return None
+    tte = num(inputs.get("time_to_expiry_days"))
+    if fut is not None and tte:
+        return round(fut - io, 2)
+    r, q = num(inputs.get("risk_free_rate")), num(inputs.get("dividend_yield")) or 0.0
+    try:
+        exp = datetime.fromisoformat(str(meta.get("expiry")).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+    days = (exp - time.time()) / 86400.0
+    if r is None or days <= 0:
+        return None
+    return round(io * (math.exp((r - q) * days / 365.0) - 1.0), 2)
+
+
 class ImpliedOpenFeed(threading.Thread):
     """impliedopen.com JSON: the implied cash open and the futures price behind it.
 
@@ -957,12 +1036,14 @@ class ImpliedOpenFeed(threading.Thread):
                     note += f" VIX {vix:g}"
                 publish("IMPLIEDOPEN", fut, exch_ts=None, lat_ms=lat, note=note,
                         implied_open=io, implied_change=ch,
+                        carry_basis=iopen_carry_basis(fut, io, inputs, meta),
                         spot=num(inputs.get("spot_price")),
                         sigma_1d=num(j.get("sigma_1d")),
                         futures_ticker=meta.get("futures_ticker"),
                         reported=j.get("timestamp"))
             except Exception as e:
                 fail("IMPLIEDOPEN", e)
+            refresh_close_anchor()
             if not self.pace.wait():
                 return
 

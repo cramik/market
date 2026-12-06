@@ -14,6 +14,8 @@ as the console table, so the UI and the table never disagree.
 
 Wire format (one JSON object per push):
     {"t": epoch, "ref": venue, "es": ref ES, "cons": median ES, "n": rows,
+     "iobasis": ES - implied cash open, "spxprev": SPX prev close,
+     "iosrc": "close" (basis measured at the bell) | "carry" (fair-value model),
      "fields": [names...],            # sent once, so rows can be arrays
      "rows": [[name, es, dev, age, rage, lat, upd, ok, err, flag, quote,
                chg60, chg300, chg_sess, chg_day, note,
@@ -182,6 +184,22 @@ def _metrics_cached(name, st, es, t):
     return v
 
 
+def _iopen_basis():
+    """(basis, SPX prev close, source) for the implied-open view.
+
+    Preferred: the basis measured at the last cash close (ES settle minus the
+    SPX close, ft.refresh_close_anchor), so implied open = SPX close + ES
+    change since the settle. Fallback: impliedopen.com's fair-value carry.
+    """
+    c = ft.CLOSE
+    if c["es"] is not None and c["spx"] is not None:
+        return round(c["es"] - c["spx"], 2), c["spx"], "close"
+    x = ft.src("IMPLIEDOPEN")["extra"]
+    io, ch, b = x.get("implied_open"), x.get("implied_change"), x.get("carry_basis")
+    prev = round(io - ch, 2) if (io and ch is not None) else None
+    return b, prev, ("carry" if b is not None else None)
+
+
 def payload():
     levels, ref_name, ref_px = ft.level_view()
     cons = ft.consensus(levels)
@@ -217,8 +235,10 @@ def payload():
             round(st["ticks"][-1][0], 4) if st["ticks"] else None,
             st.get("chg_xts"),
         ])
+    iob, spxprev, iosrc = _iopen_basis()
     return {"t": t_now, "ref": ref_name, "es": ref_px, "cons": cons["px"],
             "n": cons["n"], "ytdbase": ft.REF.get("es_ytd_base"),
+            "iobasis": iob, "spxprev": spxprev, "iosrc": iosrc,
             "fields": FIELDS, "rows": rows}
 
 
@@ -369,6 +389,7 @@ def main():
     args = ap.parse_args()
 
     ft.bootstrap_reference()
+    ft.refresh_close_anchor(force=True)   # implied-open view: basis at the last bell
     ft.start_feeds(args.interval, spy=not args.no_spy,
                    iopen=not args.no_iopen, pperp=not args.no_pperp,
                    txyz=not args.no_txyz,
@@ -427,7 +448,7 @@ PAGE = r"""<!doctype html>
 <body>
 <div id="top">
   <div class="brand">ES&nbsp;TRACK</div>
-  <div class="big"><span id="cons">—</span><small>consensus ES</small></div>
+  <div class="big"><span id="cons">—</span><small id="consl">consensus ES</small></div>
   <div class="kv"><span id="ref">—</span><small>reference</small></div>
   <div class="kv"><span id="live">—</span><small>live rows</small></div>
   <div class="kv"><span id="rate">—</span><small>price chg / min</small></div>
@@ -438,7 +459,7 @@ PAGE = r"""<!doctype html>
     <span id="gm">quote bands</span><small>group mode · g</small></div>
   <div class="kv" id="smb" title="order rows by price, accuracy, volatility, speed, or name (s)">
     <span id="sm">price order</span><small>sort · s</small></div>
-  <div class="kv" id="vmb" title="big number: quotes, day percent, or year-to-date (v)">
+  <div class="kv" id="vmb" title="big number: quotes, day percent, year-to-date, or implied cash open (v)">
     <span id="vm">quotes</span><small>view · v</small></div>
   <div class="kv" id="inf" title="what every number on this page means (i)">
     <span>?</span><small>info · i</small></div>
@@ -484,7 +505,16 @@ PAGE = r"""<!doctype html>
       (<code>quotes</code>), <code>day %</code>, and <code>ytd %</code>. Day change comes from
       the venue's own previous close; a venue that publishes none shows the pack median
       day move with a <code>~</code>. YTD is that venue's price against the year-start ES
-      level, so the same view still exposes a venue that is quoting wrong.</dd>
+      level, so the same view still exposes a venue that is quoting wrong.
+      <code>implied open</code> turns each venue's ES price into the SPX cash open it
+      implies: SPX close + (venue ES &minus; ES settle). The CME settle is ES at the
+      cash bell (15:59:30&ndash;16:00 ET), so this is ES less the basis measured at the
+      close, with no rate or dividend assumption (carry decay since the close is under a
+      point a day). Both come from CNBC's quote service. The percent change against the SPX
+      close sits beside it (the header adds the points too), and the header shows the consensus converted the same way with the
+      basis used. Until CNBC answers it falls back to impliedopen.com's fair-value carry,
+      marked <code>carry est</code>; that model assumes no dividends, so it runs a few
+      points wide.</dd>
   </dl>
   <h2>Tile</h2>
   <dl>
@@ -518,7 +548,7 @@ const ctx = c.getContext('2d', {alpha: false});
 const S = {rows: [], ref: null, es: null, cons: null, n: 0, t: 0, focus: null,
            hover: null, dirty: true, buf: new Map(), rects: [], hz: 10,
            order: [], sortT: 0, mode: 'none', sort: 'price', view: 'quotes',
-           packDay: null, ytdbase: null, msgs: 0, bytes: 0, paints: 0, bufT: null,
+           packDay: null, ytdbase: null, iobasis: null, spxprev: null, iosrc: null, msgs: 0, bytes: 0, paints: 0, bufT: null,
            frames: 0, drawMs: 0, perfT: 0,
            // snapshot age = browser clock - server stamp (same machine, same
            // clock): at arrival it covers build+json+send+socket+parse; at
@@ -571,8 +601,8 @@ const SORT_LABEL = {price: 'price order', accuracy: 'accuracy · trk',
                     volatility: 'volatility · vol', speed: 'speed · age',
                     name: 'alphabetical'};
 const nextSort = () => SORTS[(SORTS.indexOf(S.sort) + 1) % SORTS.length];
-const VIEWS = ['quotes', 'day', 'ytd'];
-const VIEW_LABEL = {quotes: 'quotes', day: 'day %', ytd: 'ytd %'};
+const VIEWS = ['quotes', 'day', 'ytd', 'open'];
+const VIEW_LABEL = {quotes: 'quotes', day: 'day %', ytd: 'ytd %', open: 'implied open'};
 const nextView = () => VIEWS[(VIEWS.indexOf(S.view) + 1) % VIEWS.length];
 const pctTxt = v => v == null ? '—' : (v > 0 ? '+' : '') + v.toFixed(2) + '%';
 const nul = (v, d) => v == null ? d : v;
@@ -634,6 +664,13 @@ function dayPct(r) {
 function ytdPct(r) {
   return (r.es != null && S.ytdbase) ? (r.es / S.ytdbase - 1) * 100 : null;
 }
+// implied cash open = SPX close + (venue ES - ES settle), i.e. the venue's
+// ES price less the basis measured at the bell (impliedopen.com's fair-value
+// carry only when no close anchor is available), so every row reads as "where
+// SPX would open on this venue's tape"
+const openOf = es => (es != null && S.iobasis != null) ? es - S.iobasis : null;
+const openChg = r => { const o = openOf(r.es);
+  return (o != null && S.spxprev) ? o - S.spxprev : null; };
 function viewPct(r) {
   const own = S.view === 'day' ? dayPct(r) : ytdPct(r);
   if (own != null) return {v: own, est: false};
@@ -697,6 +734,17 @@ function drawTile(r, rc) {
 
   ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
   ctx.font = '600 20px ui-monospace,Menlo,Consolas,monospace';
+  if (S.view === 'open') {
+    const o = openOf(r.es), oc = openChg(r);
+    ctx.fillStyle = o == null ? '#4a5563' : stale ? '#c9d3e0' : '#eaf2ff';
+    ctx.fillText(fmt(o), rc.x + 11, rc.y + 46);
+    if (oc != null) {
+      const w = ctx.measureText(fmt(o)).width;
+      ctx.font = '600 11px ui-monospace,Menlo,Consolas,monospace';
+      ctx.fillStyle = clr(oc);
+      ctx.fillText(pctTxt(oc / S.spxprev * 100), rc.x + 11 + w + 7, rc.y + 46);
+    }
+  } else {
   const vp = S.view === 'quotes' ? null : viewPct(r);
   ctx.fillStyle = S.view === 'quotes'
     ? (r.es == null ? '#4a5563' : stale ? '#c9d3e0' : '#eaf2ff')
@@ -704,6 +752,7 @@ function drawTile(r, rc) {
   ctx.fillText(S.view === 'quotes' ? fmt(r.es)
     : (vp && vp.v != null ? (vp.est ? '~' : '') + pctTxt(vp.v) : '—'),
     rc.x + 11, rc.y + 46);
+  }
 
   ctx.textAlign = 'right';
   ctx.font = '600 13px ui-monospace,Menlo,Consolas,monospace';
@@ -1060,6 +1109,9 @@ function onMsg(ev) {
   }
   S.rows = rows;
   S.ytdbase = m.ytdbase == null ? null : m.ytdbase;
+  if (m.iobasis != null) S.iobasis = m.iobasis;
+  if (m.spxprev != null) S.spxprev = m.spxprev;
+  if (m.iosrc != null) S.iosrc = m.iosrc;
   const days = rows.map(dayPct).filter(v => v != null).sort((a, z) => a - z);
   S.packDay = days.length ? days[Math.floor(days.length / 2)] : null;
   if (!S.order.length || m.t - S.sortT >= SORT_EVERY) { regroup(); S.sortT = m.t; }
@@ -1070,7 +1122,16 @@ function onMsg(ev) {
     if (r.age != null && r.age > 30) stale++;
     if (r.flag === 'O') off++;
   }
-  setT('cons', m.cons == null ? '—' : fmt(m.cons));
+  if (S.view === 'open') {
+    const o = openOf(m.cons);
+    setT('cons', o == null ? '—' : fmt(o) + (S.spxprev
+      ? '  ' + pctTxt((o / S.spxprev - 1) * 100) + '  ' + sgn(o - S.spxprev) : ''));
+    setT('consl', 'implied open · cons' + (S.iobasis == null ? ''
+      : ' · basis ' + fmt(S.iobasis) + (S.iosrc === 'carry' ? ' carry est' : ' @close')));
+  } else {
+    setT('cons', m.cons == null ? '—' : fmt(m.cons));
+    setT('consl', 'consensus ES');
+  }
   setT('ref', (m.ref || '—') + (m.es == null ? '' : '  ' + fmt(m.es)));
   setT('live', live + '/' + rows.length);
   setT('rate', rate.toFixed(0));
