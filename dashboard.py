@@ -1291,10 +1291,10 @@ OVERLAY = r"""<!doctype html>
       join tick to tick for a smoother trend. With base "window start" every line
       starts at 0 on the left edge. The y-axis fits the pack; a source spiking far
       outside it runs off the edge and is named top-left (f fits everything).<br>
-      <b>Value:</b> since base (rebase-able %), day % (vs the venue's previous close;
-      <b>~</b> = venue publishes none, so its close is estimated from the pack's day move
-      when it first appears), ytd % (vs the year-start ES level), or ES price (each
-      venue's quote in ES points at its current learned ratio).</div></div>
+      <b>Value:</b> since base (rebase-able %), day %, ytd % or ES price. Every view is
+      anchored at the base: all lines start where the consensus stood then (its day %,
+      ytd % or ES price) and move by their own % change since, so a venue's own close or
+      premium never shifts its line. Rebase (<b>r</b>) to re-line them up.</div></div>
 </div>
 <script>
 const MAXPTS = 40000;                        // ticks kept per source
@@ -1335,6 +1335,7 @@ const S = {ser: new Map(), live: new Map(), t: 0, win: 0, base: 'first', baseT: 
            // prevQ = previous close in quote units, est = prevQ was estimated
            par: new Map(), ytdbase: null, packDay: null};
 let W = 0, H = 0, DPR = 1;
+let FIT_K = 2.5;                              // robust fit: sigmas kept around the pack
 
 // ---------------------------------------------------------------- persistence
 const SAVE_KEY = 'es-overlay-v2';
@@ -1417,10 +1418,23 @@ function firstAfter(s, t) {                  // time of the first change after t
 }
 const pct = (v, b) => (v == null || !b) ? null : (v / b - 1) * 100;
 // quote -> plotted value for the current mode; null when the mode has no
-// reference for this source yet (no ratio, no close, no year-start level)
+// reference yet (no base quote; no consensus close / year-start level).
+// Every view is anchored at the base: each source starts where the consensus
+// stood at the base time (in that view's units) and moves by its own % change
+// from there. Without this, day/ytd/ES-price plotted each venue's own level
+// (own close, token premium, learned ratio), so the lines never lined up.
 function tfOf(n, s, t0) {
+  const b = baseOf(s, t0);
+  if (!b) return null;
+  if (S.mode === 'base') return v => (v / b - 1) * 100;
+  const cs = S.ser.get(CONS), rc = cs && levelOf(CONS);
+  const c0 = rc ? rc(baseOf(cs, t0)) : null;
+  if (c0 == null) return levelOf(n);
+  return S.mode === 'quote' ? v => c0 * v / b : v => ((1 + c0 / 100) * v / b - 1) * 100;
+}
+// the venue's own level in the current view (day/ytd %, or ES price)
+function levelOf(n) {
   const p = S.par.get(n) || {};
-  if (S.mode === 'base') { const b = baseOf(s, t0); return b ? v => (v / b - 1) * 100 : null; }
   if (S.mode === 'day') { const q = p.prevQ; return q ? v => (v / q - 1) * 100 : null; }
   if (S.mode === 'ytd') {
     const k = p.k, y = S.ytdbase;
@@ -1469,19 +1483,34 @@ function draw() {
       const p = f(s.v[i]);
       if (p < l) l = p; if (p > h) h = p;
     }
-    if (isFinite(l)) ext.push([n, l, h]);
+    if (isFinite(l)) ext.push([n, l, h, i1 - i0]);
   }
   // Robust fit: a thin venue spiking 0.2% would otherwise flatten everyone
-  // else. Fence each side at the pack's quartiles +/- 3 IQR (with a floor so a
-  // dead-calm pack does not fence out ordinary noise); sources past it keep
-  // drawing but run off the edge, and are named on the chart.
+  // else. Fence each side at the pack's median +/- FIT_K robust sigmas (MAD);
+  // sources past it keep drawing but run off the edge, and are named on the
+  // chart. Median/MAD rather than quartiles +/- 3 IQR: in the level views
+  // (day/ytd/ES price) a quarter of the venues sit at their own level (own
+  // close, token premium), which blew the IQR fence wide open and squeezed
+  // the pack into a sliver. The fence is set by venues that actually ticked in
+  // view: half the list (DEX tokens, idle books) sits flat at the anchor, which
+  // pinned the median there and fenced out the live CFDs. Its width
+  // never drops below the consensus's own travel, nor an absolute floor (right
+  // after a rebase every line is at 0 and the spread is 0).
   S.clipped = [];
   let lows = ext.map(e => e[1]), highs = ext.map(e => e[2]);
   if (S.fit === 'robust' && ext.length >= 5) {
-    const q = (arr, f) => { const s = arr.slice().sort((a, z) => a - z); return s[Math.floor(f * (s.length - 1))]; };
-    const spread = Math.max(q(highs, .75) - q(lows, .25), 1e-12);
-    const lf = q(lows, .25) - 3 * Math.max(q(lows, .75) - q(lows, .25), spread * .5);
-    const hf = q(highs, .75) + 3 * Math.max(q(highs, .75) - q(highs, .25), spread * .5);
+    const med = arr => { const s = arr.slice().sort((a, z) => a - z), m = s.length >> 1;
+                         return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+    const live = ext.filter(e => e[3] >= 3);
+    const ref = live.length >= 5 ? live : ext;
+    const ce = ext.find(e => e[0] === CONS);
+    const floor = Math.max(isPct() ? 0.02 : 1.5, ce ? ce[2] - ce[1] : 0);
+    const fence = arr => {
+      const m = med(arr), sd = 1.4826 * med(arr.map(v => Math.abs(v - m)));
+      return [m, Math.max(FIT_K * sd, floor)];
+    };
+    const [ml, wl] = fence(ref.map(e => e[1])), [mh, wh] = fence(ref.map(e => e[2]));
+    const lf = ml - wl, hf = mh + wh;
     const keep = ext.filter(e => {
       const out = e[1] < lf || e[2] > hf;
       if (out && e[0] !== CONS) S.clipped.push(e[0]);
@@ -1746,8 +1775,7 @@ function legend(force) {
     }
     const r = rows.get(k) || {};
     const em = e.children[2], u = e.children[3];
-    const est = S.mode === 'day' && r.p != null && (S.par.get(k) || {}).est;
-    const txt = (est ? '~' : '') + valTxt(r.p);
+    const txt = valTxt(r.p);
     if (em.textContent !== txt) em.textContent = txt;
     em.style.color = isPct() ? clr(r.p) : '#c6d4e6';
     const rt = S.marker == null ? '' : r.re == null ? '—' : '+' + (r.re < 10000
