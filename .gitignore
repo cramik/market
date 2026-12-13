@@ -6,7 +6,7 @@ data/*_key.txt
 # captures, logs, scraped pages, backtest inputs -- local only
 data/
 
-# build output: published from the es-track repo (see publish_static.py)
+# local build output; the site is built and deployed by .github/workflows/pages.yml
 static/
 
 __pycache__/

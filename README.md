@@ -9,7 +9,7 @@ There are two dashboards over the same venue list:
 
 | | Live (Python) | Static (browser) |
 |---|---|---|
-| Run | `python dashboard.py` → http://127.0.0.1:8765/ | https://cramik.github.io/es-track/ |
+| Run | `python dashboard.py` → http://127.0.0.1:8765/ | https://cramik.github.io/market/ |
 | Feeds | Python threads, pushed to the page over a local websocket | the page connects to every venue itself, no server |
 | Venues | all | all except TradingView, Kalshi and PrimeXBT (browsers can't reach them) |
 | ES anchor | TradingView CME tape | impliedopen.com futures price |
@@ -23,7 +23,7 @@ There are two dashboards over the same venue list:
 | `dashboard.py` | Local web UI (tiles + `/overlay` chart) fed by the tracker |
 | `static_engine.js` | Browser port of the feeds and snapshot maths, used by the static build |
 | `build_static.py` | Wraps dashboard.py's pages around the engine → `static/index.html`, `static/overlay.html` |
-| `publish_static.py` | Builds into the `../es-track` checkout, commits and pushes it (GitHub Pages) |
+| `.github/workflows/pages.yml` | Builds the static pages and deploys them to GitHub Pages |
 | `spx_tracker.py`, `score_open.py`, `backtest*.py` | Earlier cash-open scoring and backtests |
 
 ## Setup
@@ -46,11 +46,8 @@ BITGET (from personal cash session testing, potentially less accurate in afterma
 
 ## Publishing the static site
 
-```
-python publish_static.py
-```
-
-Rerun it after changing `futures_tracker.py`, `dashboard.py` or `static_engine.js`, when the
-Eightcap row goes blank (its socket tokens rotated), and each January (the year-to-date
-base is fixed at build time). `data/` (captures, logs, backtest inputs) and `static/`
-(build output) are not committed.
+`.github/workflows/pages.yml` runs `build_static.py` and deploys the result to
+https://cramik.github.io/market/ on every push to `main`, once a day (the Eightcap socket
+URL and the year-to-date base are resolved at build time), and on demand from the Actions
+tab. `data/` (captures, logs, backtest inputs) and `static/` (local build output) are not
+committed.
