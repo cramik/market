@@ -840,14 +840,20 @@ def bootstrap_reference():
 
     # Year-start ES level, so a YTD view stays in futures points. Using the cash
     # index instead would smuggle the cash/ES basis into every YTD number.
+    # The base is the prior year's final close, the usual YTD convention. Asked
+    # for directly (the last daily bar before Jan 1): with range=ytd Yahoo's
+    # chartPreviousClose just repeats the first close of the new year.
     try:
+        y = datetime.now(timezone.utc).year
+        p2 = int(datetime(y, 1, 1, tzinfo=timezone.utc).timestamp())
         r = REQ.get("https://query1.finance.yahoo.com/v8/finance/chart/ES%3DF"
-                    "?interval=1d&range=ytd", timeout=12)
-        q = r.json()["chart"]["result"][0]["indicators"]["quote"][0]
-        closes = [c for c in q.get("close") or [] if c]
-        REF["es_ytd_base"] = closes[0] if closes else None
-        if closes:
-            log(f"reference: ES year-start {closes[0]:,.2f} (YTD base)")
+                    f"?interval=1d&period1={p2 - 14 * 86400}&period2={p2}", timeout=12)
+        closes = [c for c in r.json()["chart"]["result"][0]["indicators"]["quote"][0]
+                  .get("close") or [] if c]
+        base = closes[-1] if closes else None
+        REF["es_ytd_base"] = base
+        if base:
+            log(f"reference: ES prior year-end {base:,.2f} (YTD base)")
     except Exception as e:
         log(f"reference: ES year-start unavailable ({repr(e)[:60]})")
 

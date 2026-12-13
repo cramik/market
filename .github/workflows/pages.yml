@@ -1,13 +1,14 @@
 # Build the static dashboard (build_static.py) and deploy it to GitHub Pages.
-# Runs on every push to main, daily (the YTD base is resolved at build time),
-# and by hand from the Actions tab.
+# Runs on every push to main, by hand from the Actions tab, and daily on Jan 2-10
+# so the YTD base (the prior year's last ES close, fetched at build time) rolls
+# over even if nothing is committed in early January.
 name: pages
 
 on:
   push:
     branches: [main]
   schedule:
-    - cron: "17 11 * * *"     # 11:17 UTC, before the US pre-market
+    - cron: "17 11 2-10 1 *"  # 11:17 UTC, Jan 2-10
   workflow_dispatch:
 
 permissions:

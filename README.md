@@ -47,7 +47,7 @@ BITGET (from personal cash session testing, potentially less accurate in afterma
 ## Publishing the static site
 
 `.github/workflows/pages.yml` runs `build_static.py` and deploys the result to
-https://cramik.github.io/market/ on every push to `main`, once a day (the year-to-date
-base is resolved at build time), and on demand from the Actions
-tab. `data/` (captures, logs, backtest inputs) and `static/` (local build output) are not
+https://cramik.github.io/market/ on every push to `main`, on demand from the Actions tab,
+and daily on Jan 2-10 so the year-to-date base (the prior year's last ES close, fetched at
+build time) rolls over. `data/` (captures, logs, backtest inputs) and `static/` (local build output) are not
 committed.
