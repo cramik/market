@@ -18,31 +18,20 @@ Missing versus the Python dashboard (not reachable from a browser):
   TV, TV-US500F, TV-US500, TV-SPY   TradingView 403s any Origin but its own
   KALSHI                            Kalshi 403s a foreign Origin
   PX-US500                          PrimeXBT sends no CORS header
+  EC-SPX500                         Eightcap's socket URL comes from a config call
+                                    with no CORS, and its tokens rotate
 ES anchor tape is impliedopen.com's futures_price instead of TradingView.
 """
 import argparse
 import json
 import os
 import re
-import urllib.request
 
 import dashboard as d
 import futures_tracker as ft
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SKIP = {"TV", "TV-US500F", "TV-US500", "TV-SPY", "KALSHI", "PX-US500"}
-
-
-def eightcap_ws():
-    """Eightcap's config endpoint has no CORS, so resolve its socket URL now."""
-    try:
-        req = urllib.request.Request(ft.EC_CFG, headers={
-            "User-Agent": ft.UA, "Referer": "https://www.eightcap.com/"})
-        with urllib.request.urlopen(req, timeout=10) as r:
-            return json.load(r)["url"]
-    except Exception as e:
-        print(f"  eightcap: socket URL unavailable ({e!r:.80}); row will be blank")
-        return None
+SKIP = {"TV", "TV-US500F", "TV-US500", "TV-SPY", "KALSHI", "PX-US500", "EC-SPX500"}
 
 
 def config(args):
@@ -70,8 +59,6 @@ def config(args):
         "HL_INFO": ft.HL_INFO, "HL_WS": ft.HL_WS,
         "TRADEXYZ_COIN": ft.TRADEXYZ_COIN, "TRADEXYZ_DEX": ft.TRADEXYZ_DEX,
         "CAP_WS": ft.CAP_WS, "CAP_CHANNEL": ft.CAP_CHANNEL,
-        "EC_WS": eightcap_ws() if not args.no_brokers else None,
-        "EC_SYMBOL": ft.EC_SYMBOL,
         "B2_WS": ft.B2_WS, "B2_MARKET": ft.B2_MARKET,
         "TN_WS": ft.TN_WS, "TN_QUOTE": ft.TN_QUOTE,
         "ANCHOR_ALPHA": ft.ANCHOR_ALPHA, "TAPE_FRESH_S": ft.TAPE_FRESH_S,

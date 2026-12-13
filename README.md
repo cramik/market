@@ -11,7 +11,7 @@ There are two dashboards over the same venue list:
 |---|---|---|
 | Run | `python dashboard.py` → http://127.0.0.1:8765/ | https://cramik.github.io/market/ |
 | Feeds | Python threads, pushed to the page over a local websocket | the page connects to every venue itself, no server |
-| Venues | all | all except TradingView, Kalshi and PrimeXBT (browsers can't reach them) |
+| Venues | all | all except TradingView, Kalshi, PrimeXBT and Eightcap (browsers can't reach them) |
 | ES anchor | TradingView CME tape | impliedopen.com futures price |
 | Update rate | `--hz` (default 10/s) | header button `rate · h`: every display frame, or a fixed rate |
 
@@ -47,7 +47,7 @@ BITGET (from personal cash session testing, potentially less accurate in afterma
 ## Publishing the static site
 
 `.github/workflows/pages.yml` runs `build_static.py` and deploys the result to
-https://cramik.github.io/market/ on every push to `main`, once a day (the Eightcap socket
-URL and the year-to-date base are resolved at build time), and on demand from the Actions
+https://cramik.github.io/market/ on every push to `main`, once a day (the year-to-date
+base is resolved at build time), and on demand from the Actions
 tab. `data/` (captures, logs, backtest inputs) and `static/` (local build output) are not
 committed.

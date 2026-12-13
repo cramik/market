@@ -10,8 +10,8 @@ What a browser cannot reach, and so is missing here (see build_static.SKIP):
   TV, TV-*   data.tradingview.com answers 403 to any Origin but its own
   KALSHI     external-api.kalshi.com answers 403 to a foreign Origin
   PX-US500   PrimeXBT's bars endpoint sends no CORS header
-Eightcap's config call has no CORS either, so its socket URL is fetched once
-at build time and embedded (CFG.EC_WS).
+  EC-SPX500  Eightcap's socket URL comes from a config call with no CORS, and
+             the tokens in it rotate, so a build-time copy goes stale
 
 Anchor tape: with TradingView gone, the ES level everything is scaled to is
 impliedopen's inputs.futures_price (Yahoo ES=F), paired with each class's quote
@@ -671,30 +671,6 @@ const ENGINE = (() => {
     });
   }
 
-  function eightcap() {
-    const N = 'EC-SPX500';
-    if (!C.EC_WS) { fail(N, 'no socket URL embedded at build time'); return; }
-    let off = null;            // MT server clock - UTC, whole hours
-    openSock({
-      name: N, url: C.EC_WS,
-      open: ws => ws.send(JSON.stringify({symbols: [C.EC_SYMBOL]})),
-      msg: (raw, t) => {
-        const d = JSON.parse(raw);
-        if (d.symbol !== C.EC_SYMBOL) return;
-        const bp = num(d.bid), ap = num(d.ask);
-        let ts = epochOf(d.timestamp_ms);
-        if (ts != null) {
-          if (off == null || Math.abs(ts - off - t) > 1800) off = Math.round((ts - t) / 3600) * 3600;
-          ts -= off;
-        }
-        if (bp && ap)
-          publish(N, (bp + ap) / 2, ts, null,
-                  `bbo ${bp}/${ap}` + (off ? ` srv${off >= 0 ? '+' : ''}${(off / 3600).toFixed(0)}h` : ''),
-                  {bid: bp, ask: ap, spread: ap - bp}, t);
-      },
-    });
-  }
-
   function b2prime() {
     const N = 'B2-SPXUSD', RS = '\x1e';
     let subbed = false;
@@ -1022,7 +998,7 @@ const ENGINE = (() => {
     closeAnchor();
     if (on('pperp')) polyPerp();
     if (on('txyz')) tradeXyz();
-    if (on('brokers')) { capital(); eightcap(); b2prime(); tradeNation(); }
+    if (on('brokers')) { capital(); b2prime(); tradeNation(); }
   }
 
   return {

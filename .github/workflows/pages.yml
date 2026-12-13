@@ -1,6 +1,6 @@
 # Build the static dashboard (build_static.py) and deploy it to GitHub Pages.
-# Runs on every push to main, daily (the Eightcap socket URL and the YTD base are
-# resolved at build time and go stale), and by hand from the Actions tab.
+# Runs on every push to main, daily (the YTD base is resolved at build time),
+# and by hand from the Actions tab.
 name: pages
 
 on:
